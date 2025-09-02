@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Анализатор событий Excel</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f7fa;
+            color: #333;
+        }
+        h1 {
+            color: #2c3e50;
+            text-align: center;
+            margin-bottom: 30px;
+        }
+        .upload-container {
+            background-color: white;
+            border-radius: 8px;
+            padding: 30px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-bottom: 30px;
+            text-align: center;
+        }
+        .file-input {
+            margin: 20px 0;
+            padding: 10px;
+            border: 2px dashed #3498db;
+            border-radius: 5px;
+            background-color: #f8fafc;
+            cursor: pointer;
+        }
+        .btn {
+            background-color: #3498db;
+            color: white;
+            border: none;
+            padding: 12px 24px;
+            border-radius: 5px;
+            cursor: pointer;
+            font-size: 16px;
+            transition: background-color 0.3s;
+        }
+        .btn:hover {
+            background-color: #2980b9;
+        }
+        .results {
+            display: none;
+            background-color: white;
+            border-radius: 8px;
+            padding: 30px;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            margin-top: 30px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        th, td {
+            padding: 12px 15px;
+            text-align: left;
+            border-bottom: 1px solid #ddd;
+        }
+        th {
+            background-color: #f2f2f2;
+            font-weight: bold;
+        }
+        tr:hover {
+            background-color: #f5f5f5;
+        }
+        .chart-container {
+            margin-top: 40px;
+            position: relative;
+            height: 400px;
+        }
+        .summary {
+            font-size: 18px;
+            margin: 20px 0;
+            padding: 15px;
+            background-color: #e8f4fc;
+            border-radius: 5px;
+            border-left: 4px solid #3498db;
+        }
+    </style>
+</head>
+<body>
+    <h1>Анализатор событий из Excel-файлов</h1>
+    
+    <div class="upload-container">
+        <h2>Загрузите файл Excel</h2>
+        <p>Файл должен содержать журнал событий с колонками "Дата и время" и "Тип события"</p>
+        
+        <div class="file-input">
+            <input type="file" id="fileUpload" accept=".xlsx, .xls" />
+        </div>
+        
+        <button class="btn" onclick="processFile()">Анализировать данные</button>
+    </div>
+    
+    <div id="results" class="results">
+        <h2>Результаты анализа</h2>
+        <div id="summary" class="summary"></div>
+        
+        <h3>Статистика событий по месяцам</h3>
+        <table id="resultsTable">
+            <thead>
+                <tr>
+                    <th>Месяц</th>
+                    <th>Отмена пречека</th>
+                    <th>Удаление отпечатанных позиций</th>
+                    <th>Всего событий</th>
+                </tr>
+            </thead>
+            <tbody id="tableBody">
+                <!-- Данные будут добавлены через JavaScript -->
+            </tbody>
+        </table>
+        
+        <div class="chart-container">
+            <canvas id="chart"></canvas>
+        </div>
+    </div>
+
+    <script>
+        let eventData = [];
+        
+        function processFile() {
+            const fileInput = document.getElementById('fileUpload');
+            const file = fileInput.files[0];
+            
+            if (!file) {
+                alert('Пожалуйста, выберите файл для анализа');
+                return;
+            }
+            
+            const reader = new FileReader();
+            
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array' });
+                
+                // Предполагаем, что данные находятся на первом листе
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                const jsonData = XLSX.utils.sheet_to_json(firstSheet, { header: 1 });
+                
+                // Находим индексы колонок
+                const headerRow = jsonData.find(row => row.includes('Дата и время') && row.includes('Тип события'));
+                
+                if (!headerRow) {
+                    alert('Файл не содержит необходимых колонок: "Дата и время" и "Тип события"');
+                    return;
+                }
+                
+                const dateIndex = headerRow.indexOf('Дата и время');
+                const eventTypeIndex = headerRow.indexOf('Тип события');
+                
+                // Извлекаем данные событий
+                eventData = [];
+                for (let i = 0; i < jsonData.length; i++) {
+                    if (i <= headerRow) continue; // Пропускаем заголовок
+                    
+                    const row = jsonData[i];
+                    if (row[dateIndex] && row[eventTypeIndex]) {
+                        eventData.push({
+                            date: new Date(row[dateIndex]),
+                            type: row[eventTypeIndex]
+                        });
+                    }
+                }
+                
+                analyzeData(eventData);
+            };
+            
+            reader.readAsArrayBuffer(file);
+        }
+        
+        function analyzeData(data) {
+            // Группируем события по месяцам и типам
+            const monthlyStats = {};
+            
+            data.forEach(event => {
+                if (!event.date || isNaN(event.date)) return;
+                
+                const monthYear = `${event.date.getMonth() + 1}/${event.date.getFullYear()}`;
+                
+                if (!monthlyStats[monthYear]) {
+                    monthlyStats[monthYear] = {
+                        'Отмена пречека': 0,
+                        'Удаление отпечатанных позиций заказа': 0
+                    };
+                }
+                
+                if (event.type in monthlyStats[monthYear]) {
+                    monthlyStats[monthYear][event.type]++;
+                }
+            });
+            
+            // Сортируем месяцы в хронологическом порядке
+            const sortedMonths = Object.keys(monthlyStats).sort((a, b) => {
+                const [aMonth, aYear] = a.split('/').map(Number);
+                const [bMonth, bYear] = b.split('/').map(Number);
+                
+                if (aYear !== bYear) return aYear - bYear;
+                return aMonth - bMonth;
+            });
+            
+            // Формируем данные для таблицы
+            const tableBody = document.getElementById('tableBody');
+            tableBody.innerHTML = '';
+            
+            let totalCancellations = 0;
+            let totalDeletions = 0;
+            
+            sortedMonths.forEach(month => {
+                const stats = monthlyStats[month];
+                const total = stats['Отмена пречека'] + stats['Удаление отпечатанных позиций заказа'];
+                
+                totalCancellations += stats['Отмена пречека'];
+                totalDeletions += stats['Удаление отпечатанных позиций заказа'];
+                
+                const row = document.createElement('tr');
+                row.innerHTML = `
+                    <td>${month}</td>
+                    <td>${stats['Отмена пречека']}</td>
+                    <td>${stats['Удаление отпечатанных позиций заказа']}</td>
+                    <td>${total}</td>
+                `;
+                tableBody.appendChild(row);
+            });
+            
+            // Обновляем сводку
+            document.getElementById('summary').innerHTML = `
+                Всего событий: <strong>${data.length}</strong><br>
+                Отмен пречеков: <strong>${totalCancellations}</strong><br>
+                Удалений позиций: <strong>${totalDeletions}</strong>
+            `;
+            
+            // Строим график
+            createChart(sortedMonths, monthlyStats);
+            
+            // Показываем результаты
+            document.getElementById('results').style.display = 'block';
+        }
+        
+        function createChart(months, data) {
+            const ctx = document.getElementById('chart').getContext('2d');
+            
+            // Подготовка данных для графика
+            const cancellationData = months.map(month => data[month]['Отмена пречека']);
+            const deletionData = months.map(month => data[month]['Удаление отпечатанных позиций заказа']);
+            
+            new Chart(ctx, {
+                type: 'bar',
+                data: {
+                    labels: months,
+                    datasets: [
+                        {
+                            label: 'Отмена пречека',
+                            data: cancellationData,
+                            backgroundColor: 'rgba(54, 162, 235, 0.7)',
+                            borderColor: 'rgba(54, 162, 235, 1)',
+                            borderWidth: 1
+                        },
+                        {
+                            label: 'Удаление отпечатанных позиций',
+                            data: deletionData,
+                            backgroundColor: 'rgba(255, 99, 132, 0.7)',
+                            borderColor: 'rgba(255, 99, 132, 1)',
+                            borderWidth: 1
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Количество событий'
+                            }
+                        },
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Месяц'
+                            }
+                        }
+                    },
+                    plugins: {
+                        title: {
+                            display: true,
+                            text: 'Статистика событий по месяцам',
+                            font: {
+                                size: 18
+                            }
+                        },
+                        legend: {
+                            position: 'top',
+                        }
+                    }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
